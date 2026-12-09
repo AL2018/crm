@@ -65,6 +65,42 @@
       </div>
     </div>
 
+    <!-- ⚠️ MISSED-OPP-011, 7 Dec 2026 — SILENT PARKING IS THE ROOT FAILURE MODE. Winnow sometimes
+         cannot file an inbound email and leaves it "in the queue for manual pickup", which until now
+         was written to a log nobody reads: a customer's order (The Tamborine) was lost that way.
+         Architect's ruling: such a message must be VISIBLE here, not only logged. It sits ABOVE the
+         Deal/Lead list and OUTSIDE the empty-state chain below, so it never changes "To clear",
+         "To go" or "Critical", and an empty main list can never paint an all-clear over it.
+         `parked` / `parked_total` come from `lc_winnow`; an older backend sends neither and then
+         nothing renders. Amber, not red: it needs a person, it is not a fault in the page. -->
+    <div v-if="parkedTotal > 0" data-testid="attention-parked"
+         class="mb-3 max-h-64 shrink-0 overflow-y-auto rounded border border-outline-amber-2 bg-surface-amber-1">
+      <div class="px-3 pt-2">
+        <div class="text-sm font-medium text-ink-gray-8">
+          {{ __('Parked for a person') }}
+          <span data-testid="count-parked" class="ml-1 tabular-nums">{{ parkedTotal }}</span>
+        </div>
+        <div class="mt-0.5 text-xs text-ink-gray-7">
+          {{ __('Winnow could not file these messages on its own. Open each one and file it, or reply.') }}
+        </div>
+      </div>
+      <a v-for="p in parkedRows" :key="p.queue_item"
+         :href="`/app/email-queue-item/${encodeURIComponent(p.queue_item)}`"
+         target="_blank" rel="noopener"
+         class="mt-1 block border-t border-outline-amber-2 px-3 py-1.5 text-sm hover:bg-surface-white">
+        <div class="flex items-baseline gap-2">
+          <span class="w-44 shrink-0 truncate font-medium text-ink-gray-8">{{ p.sender_name || p.sender }}</span>
+          <span class="min-w-0 flex-1 truncate text-ink-gray-7">{{ p.subject || __('(no subject)') }}</span>
+          <span class="w-28 shrink-0 text-right text-xs tabular-nums text-ink-gray-6">{{ parkedAge(p.age_days) }}</span>
+        </div>
+        <div v-if="p.reason" class="mt-0.5 truncate text-xs text-ink-gray-5" :title="p.reason">{{ p.reason }}</div>
+      </a>
+      <div v-if="parkedTotal > parkedRows.length" class="border-t border-outline-amber-2 px-3 py-1 text-xs text-ink-gray-6">
+        {{ __('Showing {0} of {1}', [parkedRows.length, parkedTotal]) }}
+      </div>
+      <div v-else class="pb-1"></div>
+    </div>
+
     <!-- §5 — AT 50 ITEMS SCROLLING IS NOT NAVIGATION. Filtering happens here rather than on the
          server on purpose: the whole list is already loaded, it is tens of rows and not thousands,
          and a round trip per keystroke would make the surface feel slower than the scrolling it
@@ -169,6 +205,10 @@
       </div>
       <div v-else class="rounded border border-outline-green-2 bg-surface-green-1 p-4 text-ink-green-3">
         {{ __('Nothing is waiting. All {0} open deals and leads have been answered.', [board.data.open_total]) }}
+        <!-- MISSED-OPP-011: true of the deals and leads, but not of the whole page when messages are parked. -->
+        <span v-if="parkedTotal > 0" class="font-medium">
+          {{ __('That does not cover the parked messages above, which still need a person.') }}
+        </span>
       </div>
     </div>
 
@@ -284,6 +324,18 @@ onMounted(() => board.reload())
 onActivated(() => board.reload())
 
 const stats = computed(() => board.data?.stats)
+
+// MISSED-OPP-011, 7 Dec 2026 — messages Winnow parked for a person. Read-only: the list is the
+// server's (newest first, possibly capped at 50) and `parked_total` is the true count. Both are
+// absent from an older backend, which must leave the page exactly as it was.
+const parkedRows = computed(() =>
+  Array.isArray(board.data?.parked) ? board.data.parked : [])
+const parkedTotal = computed(() => {
+  const t = Number(board.data?.parked_total)
+  return Number.isFinite(t) && t > 0 ? t : 0
+})
+const parkedAge = (d) =>
+  d === null || d === undefined ? '' : d < 1 ? __('today') : d === 1 ? __('1 day ago') : __('{0} days ago', [d])
 // A frappe-ui resource may set `messages`, or a plain `Error`, or a string. Rendering the object
 // itself prints "{}", which tells the reader less than nothing.
 const errorDetail = computed(() => {
